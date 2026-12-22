@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tomi</string>
+    <string name="a11y_service_label">Tomi kopyalama yakalama</string>
+    <string name="a11y_service_description">Yalnızca kopyalama sinyali algılandığında panoyu okur ve cihazındaki Room veritabanına kaydeder. Ekran içeriğini okumaz; v0.1.0 sürümünde ağ izni yoktur.</string>
+
+    <string name="tab_home">Ana</string>
+    <string name="tab_history">Geçmiş</string>
+    <string name="tab_settings">Ayarlar</string>
+
+    <string name="channel_monitor_name">Pano izleme</string>
+    <string name="channel_monitor_desc">İzleme açıkken sürekli gösterilen sessiz bildirim</string>
+    <string name="channel_capture_name">Kayıt ve gizlilik uyarıları</string>
+    <string name="channel_capture_desc">Yeni kayıt veya onay bekleyen hassas içerik bildirimi</string>
+    <string name="notif_monitor_title">Tomi izliyor</string>
+    <string name="notif_monitor_text">Kopyaladığın metinler yalnızca cihazında saklanıyor.</string>
+    <string name="notif_action_stop">Durdur</string>
+    <string name="notif_action_save">Kaydet</string>
+    <string name="notif_action_skip">Kaydetme</string>
+    <string name="notif_saved_title">Kaydedildi</string>
+    <string name="notif_saved_text">Yeni metin geçmişe eklendi.</string>
+    <string name="notif_privacy_title">Onay bekliyor</string>
+    <string name="notif_privacy_body">Olası hassas içerik (%1$s). Kaydedilsin mi?</string>
+
+    <string name="kind_all">Tümü</string>
+    <string name="kind_link">Bağlantı</string>
+    <string name="kind_email">E-posta</string>
+    <string name="kind_phone">Telefon</string>
+    <string name="kind_code">Kod</string>
+    <string name="kind_plain">Metin</string>
+    <string name="kind_pinned">Sabitli</string>
+
+    <string name="privacy_password">Parola / API anahtarı</string>
+    <string name="privacy_card">Kart numarası</string>
+    <string name="privacy_otp">Tek kullanımlık kod (OTP)</string>
+    <string name="privacy_system">Android hassas işareti</string>
+
+    <string name="status_active">Aktif</string>
+    <string name="status_limited">Sınırlı</string>
+    <string name="status_passive">Pasif</string>
+</resources>

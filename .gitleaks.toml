@@ -1,0 +1,28 @@
+title = "tomi gitleaks rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "supabase-publishable-or-secret-key"
+description = "Supabase publishable or secret key literal detected"
+regex = '''sb_(publishable|secret)_[A-Za-z0-9_\-]{12,}'''
+tags = ["secret", "supabase"]
+
+[[rules]]
+id = "hardcoded-cv-demo-key"
+description = "Hardcoded shared clipboard demo/sync key detected"
+regex = '''cv-(demo|base)-[A-Za-z0-9_\-]{8,}'''
+tags = ["secret", "sync"]
+
+[[rules]]
+id = "github-pat-generic"
+description = "GitHub Personal Access Token detected"
+regex = '''(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})'''
+tags = ["secret", "github"]
+
+[allowlist]
+description = "Ignore docs describing patterns only"
+paths = [
+  '''^\.gitleaks\.toml$''',
+]

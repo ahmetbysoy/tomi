@@ -1,0 +1,53 @@
+name: Security Scan
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-and-hygiene-scan:
+    name: Secret & Forbidden File Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check forbidden filenames
+        run: |
+          set -euo pipefail
+          BAD=$(git ls-files | grep -E '(^jeton/|\.jks$|\.keystore$|keystore\.properties$|local\.properties$|(^|/)\.env(\..+)?$|cookies.*\.json$|githubpat\.json$|githubpass\.md$)' || true)
+          if [ -n "$BAD" ]; then
+            echo "::error::Forbidden files tracked in git:"
+            echo "$BAD"
+            exit 1
+          fi
+          echo "OK: No forbidden files tracked."
+
+      - name: Run custom pattern scan (public repo red lines)
+        run: |
+          set -euo pipefail
+          HIT=$(git grep -nEI '(sb_publishable_[A-Za-z0-9_-]{12,}|sb_secret_[A-Za-z0-9_-]{12,}|cv-demo-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY)' -- ':!.gitleaks.toml' ':!.github/workflows/security.yml' ':!docs/06-guvenlik.md' || true)
+          if [ -n "$HIT" ]; then
+            echo "::error::Potential secret literal found (matches redacted in output policy — inspect locally)."
+            echo "$HIT" | cut -d: -f1,2
+            exit 1
+          fi
+          echo "OK: Custom secret pattern scan passed."
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml

@@ -1,0 +1,47 @@
+# Jeton / credentials / gizli dosyalar — ASLA commit etme
+jeton/
+.env
+.env.*
+*secret*
+*credential*
+*cookies*.json
+*pat*.json
+*pass*.md
+*.jks
+*.keystore
+keystore.properties
+local.properties
+*.pem
+*.key
+*.p12
+
+# Gradle / Android build
+.gradle/
+build/
+app/build/
+*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*~
+*.swp
+
+# Python / araç çıktıları
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+out/
+coverage/

@@ -1,0 +1,94 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-lint:
+    name: Test, Lint & Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 35 components
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: false
+
+      - name: Run JVM unit tests (incl. Turkish tr-TR locale)
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Run Android Lint (Debug)
+        run: gradle lintDebug --no-daemon --stacktrace
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Inspect APK metadata & permissions
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          SIZE=$(du -h "$APK" | cut -f1)
+          TESTS=$(grep -h '<testsuite ' app/build/test-results/testDebugUnitTest/TEST-*.xml | sed -n 's/.*tests="\([0-9]*\)".*/\1/p' | awk '{s+=$1} END {print s+0}')
+          FAILS=$(grep -h '<testsuite ' app/build/test-results/testDebugUnitTest/TEST-*.xml | sed -n 's/.*failures="\([0-9]*\)".*/\1/p' | awk '{s+=$1} END {print s+0}')
+          {
+            echo "## tomi Android CI Summary"
+            echo ""
+            echo "- **APK:** \`$APK\` ($SIZE)"
+            echo "- **Unit tests:** $TESTS total, $FAILS failed"
+            echo ""
+            echo "### Badging"
+            echo '```text'
+            "$AAPT2" dump badging "$APK" | head -n 5
+            echo '```'
+            echo "### Permissions"
+            echo '```text'
+            "$AAPT2" dump permissions "$APK"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tomi-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+      - name: Upload Unit Test & Lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tomi-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+          retention-days: 14
