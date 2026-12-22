@@ -28,6 +28,8 @@ Her görevde: **Ne?** → **Neden?** → **Nasıl?** → **Ne için?** → Onay 
 - `[AUDIT-03]` Keystore standardı: `androidx.security:security-crypto` (deprecated 2025) yerine doğrudan Android Keystore `AES-256-GCM` kullanılır; Auto Backup kapalıdır.
 - `[AUDIT-04]` Sync & Tombstone kuralı: `pickNewer` eşitlikte `deleted = true` kazandırır; duplicate merge eski kaydı tombstone yapar; Apps Script tamamen dışlanmıştır.
 - `[CI-01]` Actions-first: yerel sandboxta SDK/emulator yok; derleme, test, lint, secret scan ve Debug APK dağıtımı tamamen GitHub Actions (`ubuntu-latest`, JDK 17, Gradle 8.11.1, Android SDK 35) üzerinde yürür.
+- `[CI-02]` `yes | sdkmanager --licenses` `set -euo pipefail` altında `SIGPIPE` (`Broken pipe`) verip CI kırar; `set +o pipefail` ile sarmalanıp hemen sonra `set -o pipefail` açılır (`2a0cc59`).
+- `[CI-03]` KSP plugin (`com.google.devtools.ksp`) Google Maven'da yoktur (yalnızca Maven Central). `google()` bloğunda `excludeGroup("com.google.devtools.ksp")` + `maven-central.storage-download.googleapis.com` mirror + `2.1.21-2.0.2` ile ilk yeşil build alındı (`2e017aa`: 15/15 test, 0 Lint hatası, Debug APK artifact).
 
 ## 4. Kırmızı Çizgiler
 

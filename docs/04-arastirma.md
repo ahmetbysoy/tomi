@@ -7,7 +7,7 @@
 | Gradle | `8.11.1` | AGP 8.10.x alt sınırı |
 | AGP | `8.10.1` | `compileSdk = 35` / `targetSdk = 35` |
 | Kotlin / Compose Plugin / Serialization | `2.1.21` | Compose compiler Kotlin sürümünü takip eder |
-| KSP | `2.1.21-2.0.1` | Kotlin 2.1.21 eşleşmesi |
+| KSP | `2.1.21-2.0.2` | Kotlin 2.1.21 eşleşmesi (Maven Central / Google mirror) |
 | Compose BOM | `2025.05.01` | Material 3 + icons-extended |
 | Activity Compose | `1.10.1` | API 35 uyumlu, `enableEdgeToEdge()` |
 | Room | `2.7.1` | `@Fts4` (`TOKENIZER_UNICODE61`); `@Fts5` Room 3.0'da |

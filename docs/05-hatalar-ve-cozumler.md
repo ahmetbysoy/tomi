@@ -16,3 +16,5 @@
 | `H-10` | `FocusClipboardReader` zaman aşımında odaksız kör okuma & `busy` sessiz düşüş | Her durumda callback çağrılır, odaksız okuma yapılmaz |
 | `H-11` | `startService(ACTION_STOP)` arka plan çökme riski | `context.stopService(...)` kullanılır |
 | `H-12` | Android 15/16 Edge-to-Edge ve koyu tema kontrast eksikliği | `enableEdgeToEdge()` + yüksek kontrast `DarkColors` |
+| `H-13` | CI `set -euo pipefail` altında `yes | sdkmanager --licenses` SIGPIPE (`Broken pipe`) | Lisans adımında `set +o pipefail` / `set -o pipefail` (`2a0cc59`) |
+| `H-14` | CI `com.google.devtools.ksp` çözümlenememe hatası | `google()` içinde `excludeGroup("com.google.devtools.ksp")` + Google Maven Central mirror + `2.1.21-2.0.2` (`2e017aa`) |
