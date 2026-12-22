@@ -214,4 +214,25 @@ class TomiRepository(
     }
 
     suspend fun getAllLive(): List<ClipItem> = dao.getAllLive().map { it.toDomain() }
+
+    suspend fun getAllForSync(): List<ClipItem> = writeMutex.withLock {
+        dao.getAllIncludingDeleted().map { it.toDomain() }
+    }
+
+    /** Merges incoming vault items atomically using MutationRules.pickNewer (preserves local-only sensitive clips). */
+    suspend fun mergeFromSync(incoming: List<ClipItem>) = writeMutex.withLock {
+        if (incoming.isEmpty()) return@withLock
+        val existingById = dao.getAllIncludingDeleted().associate { it.id to it.toDomain() }
+        val updates = ArrayList<ClipEntity>()
+        for (remote in incoming) {
+            val local = existingById[remote.id]
+            val winner = if (local == null) remote else MutationRules.pickNewer(local, remote)
+            if (local == null || winner != local) {
+                updates.add(ClipEntity.fromDomain(winner))
+            }
+        }
+        if (updates.isNotEmpty()) {
+            dao.upsertAll(updates)
+        }
+    }
 }

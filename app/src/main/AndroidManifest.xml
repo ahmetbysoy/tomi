@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Local-first v0.1.0: No INTERNET permission yet.
-         It will only be added together with Supabase Auth + client-side E2EE. -->
+    <!-- v0.2.0: INTERNET permission is used solely when the user explicitly enables
+         zero-knowledge E2EE sync to their own PRIVATE GitHub vault repository.
+         Zero telemetry, zero hardcoded endpoints, zero plaintext leaves the device. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -36,7 +38,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-controlled clipboard history monitor storing copied text locally in an encrypted-ready Room database. No network access in v0.1.0." />
+                android:value="User-controlled clipboard history monitor storing copied text locally in Room. Optional user-configured E2EE sync targets a private GitHub repository." />
         </service>
 
         <service

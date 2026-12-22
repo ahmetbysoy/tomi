@@ -31,6 +31,9 @@ Her görevde: **Ne?** → **Neden?** → **Nasıl?** → **Ne için?** → Onay 
 - `[CI-02]` `yes | sdkmanager --licenses` `set -euo pipefail` altında `SIGPIPE` (`Broken pipe`) verip CI kırar; `set +o pipefail` ile sarmalanıp hemen sonra `set -o pipefail` açılır (`2a0cc59`).
 - `[CI-03]` KSP plugin (`com.google.devtools.ksp`) Google Maven'da yoktur (yalnızca Maven Central). `google()` bloğunda `excludeGroup("com.google.devtools.ksp")` + `maven-central.storage-download.googleapis.com` mirror + `2.1.21-2.0.2` ile ilk yeşil build alındı (`2e017aa`: 15/15 test, 0 Lint hatası, Debug APK artifact).
 - `[CI-04]` Release imzalama: PKCS12 RSA-4096 keystore repodan tamamen dışarıda tutulur; `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` Actions Secrets üzerinden `$RUNNER_TEMP` içine çözülüp `if: always()` ile silinir. Fork/PR build'leri imza yoksa sorunsuz debug derler.
+- `[SYNC-01]` **GitHub Private Vault (v0.2.0):** Pano verisi şifreli olsa bile **asla** public repoya veya Secret Gist'e yazılmaz. `GitHubVaultSyncEngine` her senkrondan önce `GET /repos/{owner}/{repo}` ile `private == true` şartını zorlar; `false` ise sert engeller.
+- `[SYNC-02]` Sıfır-bilgi zarf: `VaultCrypto` (`PBKDF2WithHmacSHA256`, `120_000` iter, `16B` salt, `AES-256-GCM`, `12B` IV, `128-bit` tag, AAD=`tomi-vault-v1`). Ham parola & Fine-grained PAT cihazda Android Keystore ile şifrelenir (`VaultConfigStore`), APK/BuildConfig/Actions Secret içine gömülmez.
+- `[SYNC-03]` Yanlış parola veya bozuk MAC durumunda **fail-closed**: uzak kasa üzerine asla yazılmaz. HTTP `409`/`422` SHA çakışmaları `3` kez yeniden denenip `MutationRules.pickNewer` (tombstone eşitlikte kazanır) ile birleştirilir.
 
 ## 4. Kırmızı Çizgiler
 

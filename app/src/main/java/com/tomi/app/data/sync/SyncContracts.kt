@@ -3,9 +3,10 @@ package com.tomi.app.data.sync
 import com.tomi.app.domain.model.ClipItem
 
 /**
- * Clean sync boundary for future Supabase Auth + client-side E2EE sync.
+ * Clean sync boundary implemented by GitHubVaultSyncEngine (v0.2.0) and open to
+ * future transports (e.g. Supabase Auth + E2EE).
  *
- * Intentionally contains ZERO hardcoded URLs, keys, or Apps Script code in v0.1.0.
+ * Intentionally contains ZERO hardcoded URLs, keys, or Apps Script code.
  */
 interface SyncEngine {
     suspend fun sync(sinceCursor: String?): SyncResult

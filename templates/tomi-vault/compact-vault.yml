@@ -1,0 +1,51 @@
+name: Compact Encrypted Vault History
+
+# Drop this file into `.github/workflows/compact-vault.yml` inside your
+# SEPARATE **PRIVATE** `tomi-vault` repository (never in a public repo!).
+#
+# Purpose: Git preserves old blobs in commit history. This weekly job rewrites
+# history down to a single orphan commit holding only the latest encrypted
+# `vault/state.enc` snapshot so the repository stays tiny (~1 min/month used).
+
+on:
+  schedule:
+    - cron: '17 3 * * 0' # Weekly on Sunday 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Safety check — refuse public repository
+        env:
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "$IS_PRIVATE" != "true" ]; then
+            echo "::error::Refusing to run vault compaction on a non-private repository!"
+            exit 1
+          fi
+
+      - name: Checkout current snapshot (depth 1)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Squash history into a single orphan commit
+        run: |
+          set -euo pipefail
+          git config user.name "tomi-vault-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan compact-main
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing to commit."
+            exit 0
+          fi
+          git commit -m "vault: weekly history compaction"
+          git branch -D main
+          git branch -m main
+          git push --force origin main

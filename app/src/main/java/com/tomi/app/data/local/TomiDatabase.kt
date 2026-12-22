@@ -91,6 +91,9 @@ interface ClipDao {
     @Query("SELECT * FROM clips WHERE deleted = 0 ORDER BY pinned DESC, updatedAtMillis DESC")
     suspend fun getAllLive(): List<ClipEntity>
 
+    @Query("SELECT * FROM clips")
+    suspend fun getAllIncludingDeleted(): List<ClipEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: ClipEntity)
 

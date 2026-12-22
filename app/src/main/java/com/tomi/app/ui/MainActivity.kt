@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -194,7 +195,8 @@ private fun TomiApp(viewModel: MainViewModel) {
                     runCatching {
                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }
-                }
+                },
+                onSyncNow = viewModel::syncVaultNow
             )
             1 -> HistoryTab(
                 state = state,
@@ -255,6 +257,9 @@ private fun TomiApp(viewModel: MainViewModel) {
                 onWarnCard = viewModel::setWarnCard,
                 onWarnOtp = viewModel::setWarnOtp,
                 onWarnSystem = viewModel::setWarnSystem,
+                onSaveVault = viewModel::saveVaultConfig,
+                onSyncVaultNow = viewModel::syncVaultNow,
+                onClearVault = viewModel::clearVaultSecrets,
                 onClearLogs = viewModel::clearLogs
             )
         }
@@ -309,7 +314,8 @@ private fun HomeTab(
     onCaptureNow: () -> Unit,
     onApprovePending: (com.tomi.app.service.PendingItem) -> Unit,
     onRejectPending: (com.tomi.app.service.PendingItem) -> Unit,
-    onOpenAccessibility: () -> Unit
+    onOpenAccessibility: () -> Unit,
+    onSyncNow: () -> Unit
 ) {
     Column(
         modifier = modifier
@@ -326,7 +332,11 @@ private fun HomeTab(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Local-first v0.1.0 — Room + Keystore hazır, ağ izni yok. Hiçbir veri cihazdan çıkmaz.",
+                    text = if (state.vaultConfig.isReady) {
+                        "v0.2.0 — Room + E2EE GitHub Private Vault hazır (${state.vaultConfig.lastSyncStatus})."
+                    } else {
+                        "v0.2.0 — Yerel mod (Room). İsteğe bağlı E2EE Private Vault Ayarlar'dan açılır."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -337,7 +347,15 @@ private fun HomeTab(
                     OutlinedButton(onClick = onCaptureNow, modifier = Modifier.weight(1f)) {
                         Text("Panoyu kaydet")
                     }
-                    if (!state.accessibilityOn) {
+                    if (state.vaultConfig.isReady) {
+                        OutlinedButton(
+                            onClick = onSyncNow,
+                            enabled = !state.vaultSyncing,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (state.vaultSyncing) "Eşitleniyor..." else "Şimdi Eşitle")
+                        }
+                    } else if (!state.accessibilityOn) {
                         OutlinedButton(onClick = onOpenAccessibility, modifier = Modifier.weight(1f)) {
                             Text("Erişilebilirlik")
                         }
@@ -535,8 +553,20 @@ private fun SettingsTab(
     onWarnCard: (Boolean) -> Unit,
     onWarnOtp: (Boolean) -> Unit,
     onWarnSystem: (Boolean) -> Unit,
+    onSaveVault: (Boolean, String, String, String, Boolean, String, String) -> Unit,
+    onSyncVaultNow: () -> Unit,
+    onClearVault: () -> Unit,
     onClearLogs: () -> Unit
 ) {
+    val cfg = state.vaultConfig
+    var vaultEnabled by remember(cfg.enabled) { mutableStateOf(cfg.enabled) }
+    var vaultRepo by remember(cfg.repo) { mutableStateOf(cfg.repo) }
+    var vaultBranch by remember(cfg.branch) { mutableStateOf(cfg.branch) }
+    var vaultPath by remember(cfg.path) { mutableStateOf(cfg.path) }
+    var vaultSyncSensitive by remember(cfg.syncSensitive) { mutableStateOf(cfg.syncSensitive) }
+    var vaultTokenInput by remember { mutableStateOf("") }
+    var vaultPassInput by remember { mutableStateOf("") }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -562,12 +592,105 @@ private fun SettingsTab(
         ToggleRow("Android hassas işareti", state.warnSystem, onWarnSystem, enabled = state.privacyCheck)
 
         Spacer(Modifier.height(6.dp))
-        Text("Bulut Senkronu", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        Text(
-            "v0.1.0 yerel sürümdür. Sabit/ortak anahtar yoktur; Supabase Auth + E2EE v0.2.0'da eklenecektir.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Bulut Senkron (GitHub Private Vault · E2EE)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Sıfır-bilgi (PBKDF2 + AES-256-GCM): veriler cihazdan şifreli çıkar. Public repo otomatik engellenir. Parolanı unutursan yedek kurtarılamaz.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ToggleRow("Private Vault senkronu aktif", vaultEnabled, { vaultEnabled = it })
+                OutlinedTextField(
+                    value = vaultRepo,
+                    onValueChange = { vaultRepo = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Private repo (owner/repo)") },
+                    placeholder = { Text("kullanici/tomi-vault") },
+                    singleLine = true
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = vaultBranch,
+                        onValueChange = { vaultBranch = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Branch") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = vaultPath,
+                        onValueChange = { vaultPath = it },
+                        modifier = Modifier.weight(1.6f),
+                        label = { Text("Dosya (.enc)") },
+                        singleLine = true
+                    )
+                }
+                OutlinedTextField(
+                    value = vaultTokenInput,
+                    onValueChange = { vaultTokenInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(if (cfg.hasToken) "Fine-grained PAT (kayıtlı · yenilemek için yaz)" else "Fine-grained PAT (Contents R/W)")
+                    },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = vaultPassInput,
+                    onValueChange = { vaultPassInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(if (cfg.hasPassphrase) "Kasa parolası (kayıtlı · değiştirmek için yaz)" else "Kasa parolası (en az 10 karakter)")
+                    },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+                ToggleRow(
+                    "Hassas işaretli kayıtları da şifreleyip eşitle",
+                    vaultSyncSensitive,
+                    { vaultSyncSensitive = it }
+                )
+                Text(
+                    "Durum: ${cfg.lastSyncStatus}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveVault(
+                                vaultEnabled,
+                                vaultRepo,
+                                vaultBranch,
+                                vaultPath,
+                                vaultSyncSensitive,
+                                vaultTokenInput,
+                                vaultPassInput
+                            )
+                            vaultTokenInput = ""
+                            vaultPassInput = ""
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Kaydet") }
+                    OutlinedButton(
+                        onClick = onSyncVaultNow,
+                        enabled = cfg.isReady && !state.vaultSyncing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (state.vaultSyncing) "Eşitleniyor..." else "Şimdi Eşitle")
+                    }
+                }
+                if (cfg.hasToken || cfg.hasPassphrase || cfg.repo.isNotBlank()) {
+                    TextButton(onClick = {
+                        vaultTokenInput = ""
+                        vaultPassInput = ""
+                        onClearVault()
+                    }) {
+                        Text("Kasa Bilgilerini Sil", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
 
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

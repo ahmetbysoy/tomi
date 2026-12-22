@@ -7,8 +7,11 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tomi.app.TomiApplication
+import com.tomi.app.core.crypto.VaultCrypto
 import com.tomi.app.core.util.ClipboardWriter
 import com.tomi.app.data.local.CaptureOutcome
+import com.tomi.app.data.sync.SyncResult
+import com.tomi.app.data.sync.VaultConfig
 import com.tomi.app.domain.model.CaptureSource
 import com.tomi.app.domain.model.ClipItem
 import com.tomi.app.domain.model.ClipKind
@@ -59,7 +62,9 @@ data class TomiUiState(
     val pendingItems: List<PendingItem> = emptyList(),
     val logLines: List<String> = emptyList(),
     val previewItem: ClipItem? = null,
-    val editingItem: ClipItem? = null
+    val editingItem: ClipItem? = null,
+    val vaultConfig: VaultConfig = VaultConfig(),
+    val vaultSyncing: Boolean = false
 )
 
 private data class SettingsSnapshot(
@@ -92,11 +97,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as TomiApplication
     private val prefs = app.preferences
     private val repo = app.repository
+    private val vaultStore = app.vaultConfigStore
+    private val vaultSync = app.vaultSyncEngine
     private val json = Json { prettyPrint = false }
 
     private val settingsFlow = MutableStateFlow(readSettings())
     private val filterFlow = MutableStateFlow(FilterState())
     private val dialogFlow = MutableStateFlow(DialogState())
+    private val vaultFlow = MutableStateFlow(vaultStore.read())
+    private val vaultSyncingFlow = MutableStateFlow(false)
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -107,8 +116,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         },
         combine(PendingCapture.items, CaptureLog.lines, dialogFlow) { pending, logs, dialog ->
             Triple(pending, logs, dialog)
+        },
+        combine(vaultFlow, vaultSyncingFlow) { vaultCfg, syncing ->
+            vaultCfg to syncing
         }
-    ) { (clips, settings, filter), (pending, logs, dialog) ->
+    ) { (clips, settings, filter), (pending, logs, dialog), (vaultCfg, syncing) ->
         val filtered = clips.filter {
             SearchMatcher.matches(it, filter.query, filter.selectedKind, filter.pinnedOnly)
         }
@@ -135,7 +147,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pendingItems = pending,
             logLines = logs,
             previewItem = dialog.previewItem,
-            editingItem = dialog.editingItem
+            editingItem = dialog.editingItem,
+            vaultConfig = vaultCfg,
+            vaultSyncing = syncing
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TomiUiState())
 
@@ -290,6 +304,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearLogs() = CaptureLog.clear()
+
+    fun saveVaultConfig(
+        enabled: Boolean,
+        repo: String,
+        branch: String,
+        path: String,
+        syncSensitive: Boolean,
+        newToken: String,
+        newPassphrase: String
+    ) {
+        val cleanRepo = repo.trim()
+        val cleanBranch = branch.trim().ifBlank { VaultConfig.DEFAULT_BRANCH }
+        val cleanPath = path.trim().ifBlank { VaultConfig.DEFAULT_PATH }
+        val cleanToken = newToken.trim()
+
+        if (enabled && !VaultCrypto.validateRepoSlug(cleanRepo)) {
+            _events.tryEmit("Repo biçimi geçersiz (örnek: kullanici/tomi-vault).")
+            return
+        }
+        if (enabled && !VaultCrypto.validateBranch(cleanBranch)) {
+            _events.tryEmit("Branch adı geçersiz.")
+            return
+        }
+        if (enabled && !VaultCrypto.validateVaultPath(cleanPath)) {
+            _events.tryEmit("Dosya yolu '.enc' ile bitmeli ve '..' içermemelidir.")
+            return
+        }
+        if (newPassphrase.isNotEmpty() && newPassphrase.length < VaultCrypto.MIN_PASSPHRASE_LENGTH) {
+            _events.tryEmit("Kasa parolası en az ${VaultCrypto.MIN_PASSPHRASE_LENGTH} karakter olmalıdır.")
+            return
+        }
+
+        val current = vaultStore.read()
+        if (enabled && cleanToken.isEmpty() && !current.hasToken) {
+            _events.tryEmit("Private repo erişimi için Fine-grained PAT girin.")
+            return
+        }
+        if (enabled && newPassphrase.isEmpty() && !current.hasPassphrase) {
+            _events.tryEmit("En az ${VaultCrypto.MIN_PASSPHRASE_LENGTH} karakterlik Kasa Parolası belirleyin.")
+            return
+        }
+
+        runCatching {
+            vaultStore.saveSettings(
+                enabled = enabled,
+                repo = cleanRepo,
+                branch = cleanBranch,
+                path = cleanPath,
+                syncSensitive = syncSensitive,
+                newToken = cleanToken.ifEmpty { null },
+                newPassphrase = newPassphrase.ifEmpty { null }
+            )
+            if (!enabled) vaultStore.recordStatus("Kapalı")
+            vaultFlow.value = vaultStore.read()
+            _events.tryEmit("Kasa ayarları Keystore ile şifrelenip kaydedildi.")
+        }.onFailure {
+            _events.tryEmit("Kasa ayarları kaydedilemedi.")
+        }
+    }
+
+    fun syncVaultNow() {
+        if (vaultSyncingFlow.value) return
+        val cfg = vaultStore.read()
+        if (!cfg.isReady) {
+            _events.tryEmit("Önce Kasa ayarlarını (repo, PAT, parola) kaydedin ve etkinleştirin.")
+            return
+        }
+        vaultSyncingFlow.value = true
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { vaultSync.sync(sinceCursor = null) }
+                val now = System.currentTimeMillis()
+                when (result) {
+                    is SyncResult.Ok -> {
+                        val msg = "Eşitlendi · ↑${result.pushed} ↓${result.pulled}"
+                        vaultStore.recordStatus(msg, syncedAtMillis = now)
+                        _events.tryEmit(msg)
+                    }
+                    is SyncResult.Offline -> {
+                        vaultStore.recordStatus("Çevrimdışı: ${result.reason}")
+                        _events.tryEmit(result.reason)
+                    }
+                    is SyncResult.Unauthorized -> {
+                        vaultStore.recordStatus("Yetki hatası: ${result.reason}")
+                        _events.tryEmit(result.reason)
+                    }
+                    is SyncResult.Failed -> {
+                        vaultStore.recordStatus("Hata: ${result.reason}")
+                        _events.tryEmit(result.reason)
+                    }
+                }
+            } finally {
+                vaultFlow.value = vaultStore.read()
+                vaultSyncingFlow.value = false
+            }
+        }
+    }
+
+    fun clearVaultSecrets() {
+        vaultStore.clearAll()
+        vaultFlow.value = vaultStore.read()
+        _events.tryEmit("Kasa ayarları ve şifreli anahtarlar cihazdan silindi.")
+    }
 
     fun shareItem(item: ClipItem) {
         val intent = Intent(Intent.ACTION_SEND).apply {

@@ -8,3 +8,11 @@
 -keepclassmembers class com.tomi.app.domain.model.** {
     *** Companion;
 }
+-keep,includedescriptorclasses class com.tomi.app.core.crypto.**$$serializer { *; }
+-keepclassmembers class com.tomi.app.core.crypto.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.tomi.app.data.sync.**$$serializer { *; }
+-keepclassmembers class com.tomi.app.data.sync.** {
+    *** Companion;
+}
