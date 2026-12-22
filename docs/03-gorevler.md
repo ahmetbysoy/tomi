@@ -9,7 +9,7 @@
 | G-005 | Mimari kararlar: Sıfırdan yazım + Public + Debug CI + Apps Script iptali | Kerem | `[TAMAM]` |
 | G-006 | `tomi` v0.1.0 kaynak kodu + `.github/workflows/{security,android-ci}.yml` | Tüm Ekip | `[TAMAM]` |
 | G-007 | GitHub Actions ilk push + yeşil CI / Debug APK artifact kanıtı (`2e017aa`: 15/15 test, 0 Lint hata) | Tolga + Berk | `[TAMAM]` |
-| G-008 | Sabit PKCS12 Release Keystore + 4 Actions Secret + R8 imzalı `tomi-release-apk` + `apksigner verify` | Zeynep + Tolga | `[DEVAM]` |
+| G-008 | Sabit PKCS12 Release Keystore + 4 Actions Secret + R8 imzalı `tomi-release-apk` + `apksigner verify` (`7ad76c8`: 1,06 MiB) | Zeynep + Tolga | `[TAMAM]` |
 | G-008 | v0.2.0: Supabase Auth + istemci tarafı E2EE + delta senkron | Kadir + Zeynep | `[PLANLI]` |
 | G-009 | Release signing (GitHub Actions Secrets) + GitHub Releases otomasyonu | Tolga + Zeynep | `[PLANLI]` |
 | G-010 | Quick Settings Tile + Share-to-Tomi + OTP auto-expire TTL | Poyraz + Kerem | `[PLANLI]` |
