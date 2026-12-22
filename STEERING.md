@@ -30,6 +30,7 @@ Her görevde: **Ne?** → **Neden?** → **Nasıl?** → **Ne için?** → Onay 
 - `[CI-01]` Actions-first: yerel sandboxta SDK/emulator yok; derleme, test, lint, secret scan ve Debug APK dağıtımı tamamen GitHub Actions (`ubuntu-latest`, JDK 17, Gradle 8.11.1, Android SDK 35) üzerinde yürür.
 - `[CI-02]` `yes | sdkmanager --licenses` `set -euo pipefail` altında `SIGPIPE` (`Broken pipe`) verip CI kırar; `set +o pipefail` ile sarmalanıp hemen sonra `set -o pipefail` açılır (`2a0cc59`).
 - `[CI-03]` KSP plugin (`com.google.devtools.ksp`) Google Maven'da yoktur (yalnızca Maven Central). `google()` bloğunda `excludeGroup("com.google.devtools.ksp")` + `maven-central.storage-download.googleapis.com` mirror + `2.1.21-2.0.2` ile ilk yeşil build alındı (`2e017aa`: 15/15 test, 0 Lint hatası, Debug APK artifact).
+- `[CI-04]` Release imzalama: PKCS12 RSA-4096 keystore repodan tamamen dışarıda tutulur; `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` Actions Secrets üzerinden `$RUNNER_TEMP` içine çözülüp `if: always()` ile silinir. Fork/PR build'leri imza yoksa sorunsuz debug derler.
 
 ## 4. Kırmızı Çizgiler
 

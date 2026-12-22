@@ -84,6 +84,67 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
+      - name: Prepare release signing keystore (if configured)
+        id: release_signing
+        if: github.event_name != 'pull_request'
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KS_B64" && -n "$KS_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            KS_FILE="$RUNNER_TEMP/tomi-release.keystore"
+            printf '%s' "$KS_B64" | base64 --decode > "$KS_FILE"
+            chmod 600 "$KS_FILE"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "ks_path=$KS_FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed Release APK (R8 minified)
+        if: steps.release_signing.outputs.enabled == 'true'
+        env:
+          TOMI_KEYSTORE_PATH: ${{ steps.release_signing.outputs.ks_path }}
+          TOMI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TOMI_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TOMI_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify Release APK signature & summarize
+        if: steps.release_signing.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          SIZE=$(du -h "$APK" | cut -f1)
+          VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$APK")
+          echo "$VERIFY_OUT"
+          {
+            echo ""
+            echo "### Signed Release APK (R8)"
+            echo "- **APK:** \`$APK\` ($SIZE)"
+            echo '```text'
+            "$AAPT2" dump badging "$APK" | head -n 4
+            echo "$VERIFY_OUT" | grep -E "Signer #1 certificate (DN|SHA-256)" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed Release APK artifact
+        if: steps.release_signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tomi-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
+
+      - name: Remove temporary keystore from runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/tomi-release.keystore"
+
       - name: Upload Unit Test & Lint reports
         if: always()
         uses: actions/upload-artifact@v4
