@@ -2,16 +2,23 @@ package com.tomi.app
 
 import com.tomi.app.core.crypto.VaultCrypto
 import com.tomi.app.core.crypto.VaultDecryptException
+import com.tomi.app.data.sync.AutoVaultSyncScheduler
 import com.tomi.app.data.sync.GitHubApiResult
 import com.tomi.app.data.sync.GitHubContentsClient
 import com.tomi.app.data.sync.GitHubVaultSyncEngine
 import com.tomi.app.data.sync.SyncResult
+import com.tomi.app.data.sync.VaultHistoryResult
 import com.tomi.app.data.sync.VaultRemoteFile
+import com.tomi.app.data.sync.VaultSnapshotCommit
 import com.tomi.app.data.sync.VaultSyncCredentials
 import com.tomi.app.domain.model.CaptureSource
 import com.tomi.app.domain.model.ClipItem
 import com.tomi.app.domain.model.ClipKind
 import com.tomi.app.domain.rules.MutationRules
+import com.tomi.app.service.TomiAccessibilityService
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +28,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.util.Base64
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class VaultSyncTest {
 
     private fun clip(
@@ -56,6 +64,8 @@ class VaultSyncTest {
     ) : GitHubContentsClient {
         var putCalls = 0
         private var seq = 1
+        val historyBySha = LinkedHashMap<String, String>()
+        val commits = mutableListOf<VaultSnapshotCommit>()
 
         override suspend fun isRepoPrivate(repo: String, token: String): GitHubApiResult<Boolean> {
             if (authErrorOnRepoCheck) return GitHubApiResult.Unauthorized(401, "Bad credentials")
@@ -64,11 +74,15 @@ class VaultSyncTest {
 
         override suspend fun getFile(
             repo: String,
-            branch: String,
+            ref: String,
             path: String,
             token: String
         ): GitHubApiResult<VaultRemoteFile> {
             if (networkErrorOnGet) return GitHubApiResult.NetworkError("offline")
+            val bySha = historyBySha[ref]
+            if (bySha != null) {
+                return GitHubApiResult.Ok(VaultRemoteFile(content = bySha, sha = ref))
+            }
             val body = remoteContent ?: return GitHubApiResult.NotFound
             val sha = remoteSha ?: "sha-0"
             return GitHubApiResult.Ok(VaultRemoteFile(content = body, sha = sha))
@@ -92,12 +106,14 @@ class VaultSyncTest {
                             VaultCrypto.decryptJson(it, passphraseForInject.toCharArray())
                         ).items
                     }.orEmpty()
-                    val merged = VaultCrypto.mergeClips(existing, listOf(injected))
+                    val merged = VaultCrypto.mergeForCloudArchive(listOf(injected), existing)
                     remoteContent = VaultCrypto.encryptJson(
                         VaultCrypto.encodeSnapshot(merged, injected.updatedAtMillis),
-                        passphraseForInject.toCharArray()
+                        passphraseForInject.toCharArray(),
+                        iterations = 10_000
                     )
                     remoteSha = "sha-injected"
+                    historyBySha["sha-injected"] = remoteContent!!
                 }
                 return GitHubApiResult.Conflict
             }
@@ -107,8 +123,18 @@ class VaultSyncTest {
             remoteContent = content
             val next = "sha-${seq++}"
             remoteSha = next
+            historyBySha[next] = content
+            commits.add(0, VaultSnapshotCommit(next, "2026-12-23T07:00:00Z", commitMessage))
             return GitHubApiResult.Ok(next)
         }
+
+        override suspend fun listCommits(
+            repo: String,
+            branch: String,
+            path: String,
+            token: String,
+            limit: Int
+        ): GitHubApiResult<List<VaultSnapshotCommit>> = GitHubApiResult.Ok(commits.take(limit))
     }
 
     @Test
@@ -211,7 +237,95 @@ class VaultSyncTest {
     }
 
     @Test
-    fun syncEngine_409Conflict_retriesAndMergesConcurrentDeviceWithTombstoneSafety() = runTest {
+    fun syncEngine_localDelete_neverDeletesFromCloud_and_neverResurrectsOnNormalSync() = runTest {
+        val fake = FakeGitHubClient(isPrivate = true)
+        val pass = "guclu-parola-123"
+        val itemA = clip("a", "korunacak-bulut", updated = 1000L)
+        fake.remoteContent = VaultCrypto.encryptJson(
+            VaultCrypto.encodeSnapshot(listOf(itemA), 1000L),
+            pass.toCharArray(),
+            iterations = 10_000
+        )
+        fake.remoteSha = "sha-0"
+
+        // User deleted "a" locally (tombstone has newer timestamp) and copied "b"
+        val localAfterDelete = listOf(
+            MutationRules.asTombstone(itemA, nowMillis = 5000L),
+            clip("b", "yeni-kopya", updated = 6000L)
+        )
+        val pulledItems = mutableListOf<ClipItem>()
+        val engine = GitHubVaultSyncEngine(
+            client = fake,
+            loadLocalItems = { localAfterDelete },
+            saveMergedItems = { pulledItems.addAll(it) },
+            credentialsProvider = {
+                VaultSyncCredentials("owner/tomi-vault", "main", "vault/state.enc", "tok", pass.toCharArray(), true)
+            },
+            nowProvider = { 7000L }
+        )
+        val res = engine.sync(null)
+        assertTrue(res is SyncResult.Ok)
+        // Normal sync must NOT resurrect locally deleted "a" onto this phone
+        assertTrue(pulledItems.isEmpty())
+
+        // Cloud archive MUST still keep live "a" AND now include "b"!
+        val remoteNow = VaultCrypto.decodeSnapshot(
+            VaultCrypto.decryptJson(fake.remoteContent!!, pass.toCharArray())
+        ).items.associateBy { it.id }
+        assertFalse("Cloud entry must NOT be deleted from app!", remoteNow["a"]!!.deleted)
+        assertEquals("korunacak-bulut", remoteNow["a"]!!.text)
+        assertEquals("yeni-kopya", remoteNow["b"]!!.text)
+    }
+
+    @Test
+    fun restoreFromCloud_overridesLocalTombstones_and_supportsHistoricalSha_withoutWriting() = runTest {
+        val fake = FakeGitHubClient(isPrivate = true)
+        val pass = "guclu-parola-123"
+        val oldSnap = VaultCrypto.encryptJson(
+            VaultCrypto.encodeSnapshot(listOf(clip("1", "eski-yedek", updated = 1000L)), 1000L),
+            pass.toCharArray(),
+            iterations = 10_000
+        )
+        val latestSnap = VaultCrypto.encryptJson(
+            VaultCrypto.encodeSnapshot(listOf(clip("1", "guncel", updated = 2000L), clip("2", "iki", updated = 2001L)), 2001L),
+            pass.toCharArray(),
+            iterations = 10_000
+        )
+        fake.historyBySha["sha-old"] = oldSnap
+        fake.commits.add(VaultSnapshotCommit("sha-old", "2026-12-23T06:52:08Z", "vault: sync snapshot"))
+        fake.remoteContent = latestSnap
+        fake.remoteSha = "sha-latest"
+
+        val restored = mutableListOf<ClipItem>()
+        val engine = GitHubVaultSyncEngine(
+            client = fake,
+            loadLocalItems = { listOf(clip("1", "", updated = 9000L, deleted = true)) },
+            saveMergedItems = {},
+            restoreLocalItems = { restored.addAll(it) },
+            credentialsProvider = {
+                VaultSyncCredentials("owner/tomi-vault", "main", "vault/state.enc", "tok", pass.toCharArray(), true)
+            }
+        )
+
+        val hist = engine.listHistory(10)
+        assertTrue(hist is VaultHistoryResult.Ok)
+        assertEquals(1, (hist as VaultHistoryResult.Ok).commits.size)
+
+        val resLatest = engine.restoreFromCloud(null)
+        assertTrue(resLatest is SyncResult.Ok)
+        assertEquals(2, (resLatest as SyncResult.Ok).pulled)
+        assertEquals(0, fake.putCalls)
+        assertEquals(setOf("1", "2"), restored.map { it.id }.toSet())
+
+        restored.clear()
+        val resOld = engine.restoreFromCloud("sha-old")
+        assertTrue(resOld is SyncResult.Ok)
+        assertEquals("eski-yedek", restored.single().text)
+        assertEquals(0, fake.putCalls)
+    }
+
+    @Test
+    fun syncEngine_409Conflict_retriesAndPreservesBothDevices() = runTest {
         val fake = FakeGitHubClient(isPrivate = true)
         val pass = "guclu-parola-123"
         val baseItem = clip("a", "eski", updated = 1000L)
@@ -221,15 +335,14 @@ class VaultSyncTest {
             iterations = 10_000
         )
         fake.remoteSha = "sha-0"
-        // Device B sneaks in a tombstone at equal timestamp while Device A pushes item "b"
         fake.failNextPutWithConflictOnce = true
-        fake.concurrentItemToInjectOnConflict = MutationRules.asTombstone(baseItem, 1000L).copy(updatedAtMillis = 1000L)
+        fake.concurrentItemToInjectOnConflict = clip("c", "cihaz-B", updated = 1500L)
 
         var localState = listOf(baseItem, clip("b", "cihaz-A", updated = 2000L))
         val engine = GitHubVaultSyncEngine(
             client = fake,
             loadLocalItems = { localState },
-            saveMergedItems = { localState = it },
+            saveMergedItems = { pulled -> localState = localState + pulled },
             credentialsProvider = {
                 VaultSyncCredentials("owner/tomi-vault", "main", "vault/state.enc", "tok", pass.toCharArray(), true)
             },
@@ -242,8 +355,9 @@ class VaultSyncTest {
         val finalRemote = VaultCrypto.decodeSnapshot(
             VaultCrypto.decryptJson(fake.remoteContent!!, pass.toCharArray())
         ).items.associateBy { it.id }
-        assertTrue("Tombstone must win ties on merge", finalRemote["a"]!!.deleted)
+        assertEquals("eski", finalRemote["a"]!!.text)
         assertEquals("cihaz-A", finalRemote["b"]!!.text)
+        assertEquals("cihaz-B", finalRemote["c"]!!.text)
     }
 
     @Test
@@ -294,6 +408,40 @@ class VaultSyncTest {
             }
         ).sync(null)
         assertTrue(netRes is SyncResult.Offline)
+    }
+
+    @Test
+    fun autoSyncScheduler_debouncesRapidCopyBurst_and_skipsSensitive() = runTest {
+        var calls = 0
+        val scheduler = AutoVaultSyncScheduler(
+            scope = this,
+            shouldSync = { sensitive -> !sensitive },
+            runSync = {
+                calls++
+                SyncResult.Ok(pushed = 1, pulled = 0, nextCursor = "sha")
+            },
+            debounceMs = 3_000L
+        )
+        scheduler.notifyNewClip(sensitive = true)
+        advanceTimeBy(5_000L)
+        assertEquals(0, calls)
+
+        scheduler.notifyNewClip(sensitive = false)
+        advanceTimeBy(1_500L)
+        scheduler.notifyNewClip(sensitive = false)
+        advanceTimeBy(1_500L)
+        scheduler.notifyNewClip(sensitive = false)
+        assertEquals(0, calls)
+        advanceUntilIdle()
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun accessibility_recognizesTurkishAndEnglishCutButtons() {
+        assertTrue(TomiAccessibilityService.isCopyLabel("Kes"))
+        assertTrue(TomiAccessibilityService.isCopyLabel("Cut"))
+        assertTrue(TomiAccessibilityService.isCopyLabel("Kopyala"))
+        assertFalse(TomiAccessibilityService.isCopyLabel("Kesinlikle"))
     }
 
     @Test

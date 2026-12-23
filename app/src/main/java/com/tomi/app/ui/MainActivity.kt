@@ -82,6 +82,14 @@ import com.tomi.app.domain.model.ClipItem
 import com.tomi.app.domain.model.ClipKind
 import com.tomi.app.ui.theme.TomiTheme
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val SYNC_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM HH:mm:ss")
+
+private fun formatSyncTime(millis: Long): String =
+    if (millis <= 0L) "" else Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(SYNC_TIME_FMT)
 
 class MainActivity : ComponentActivity() {
 
@@ -259,6 +267,8 @@ private fun TomiApp(viewModel: MainViewModel) {
                 onWarnSystem = viewModel::setWarnSystem,
                 onSaveVault = viewModel::saveVaultConfig,
                 onSyncVaultNow = viewModel::syncVaultNow,
+                onRestoreVault = { viewModel.restoreVaultFromCloud(null) },
+                onOpenVaultHistory = viewModel::openVaultHistory,
                 onClearVault = viewModel::clearVaultSecrets,
                 onClearLogs = viewModel::clearLogs
             )
@@ -304,6 +314,58 @@ private fun TomiApp(viewModel: MainViewModel) {
             }
         )
     }
+
+    if (state.historyDialogOpen) {
+        AlertDialog(
+            onDismissRequest = viewModel::closeVaultHistory,
+            title = { Text("Bulut Yedek Geçmişi") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when {
+                        state.historyLoading -> Text("Yedekler yükleniyor...")
+                        state.historyError != null -> Text(
+                            state.historyError!!,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        state.historyCommits.isEmpty() -> Text("Henüz bulutta yedek kaydı yok.")
+                        else -> {
+                            Text(
+                                "Seçtiğin yedek yalnızca bu telefona geri yüklenir; bulut değişmez.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            state.historyCommits.forEach { commit ->
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.restoreVaultFromCloud(commit.sha) }
+                                ) {
+                                    Column(Modifier.padding(10.dp)) {
+                                        Text(
+                                            "${commit.isoDate.take(19).replace('T', ' ')} · ${commit.sha.take(7)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            commit.message.ifBlank { "snapshot" },
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::closeVaultHistory) { Text("Kapat") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -333,9 +395,11 @@ private fun HomeTab(
                 )
                 Text(
                     text = if (state.vaultConfig.isReady) {
-                        "v0.2.0 — Room + E2EE GitHub Private Vault hazır (${state.vaultConfig.lastSyncStatus})."
+                        val stamp = formatSyncTime(state.vaultConfig.lastSyncMillis)
+                        val stampPart = if (stamp.isNotEmpty()) " · $stamp" else ""
+                        "v0.2.1 — Arşiv Kasa aktif (${state.vaultConfig.lastSyncStatus}$stampPart). Silme bulutu etkilemez."
                     } else {
-                        "v0.2.0 — Yerel mod (Room). İsteğe bağlı E2EE Private Vault Ayarlar'dan açılır."
+                        "v0.2.1 — Yerel mod (Room). Otomatik E2EE Private Vault Ayarlar'dan açılır."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -355,10 +419,11 @@ private fun HomeTab(
                         ) {
                             Text(if (state.vaultSyncing) "Eşitleniyor..." else "Şimdi Eşitle")
                         }
-                    } else if (!state.accessibilityOn) {
-                        OutlinedButton(onClick = onOpenAccessibility, modifier = Modifier.weight(1f)) {
-                            Text("Erişilebilirlik")
-                        }
+                    }
+                }
+                if (!state.accessibilityOn) {
+                    OutlinedButton(onClick = onOpenAccessibility, modifier = Modifier.fillMaxWidth()) {
+                        Text("Erişilebilirlik iznini aç (arka plan yakalama için)")
                     }
                 }
             }
@@ -528,14 +593,35 @@ private fun HistoryTab(
                 }
             }
         }
+        var confirmClearOpen by remember { mutableStateOf(false) }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             TextButton(onClick = onExport) { Text("JSONL Dışa Aktar") }
-            TextButton(onClick = onClearAll) {
+            TextButton(onClick = { confirmClearOpen = true }) {
                 Text("Temizle", color = MaterialTheme.colorScheme.error)
             }
+        }
+        if (confirmClearOpen) {
+            AlertDialog(
+                onDismissRequest = { confirmClearOpen = false },
+                title = { Text("Telefondaki geçmiş temizlensin mi?") },
+                text = {
+                    Text("Kayıtlar yalnızca bu telefondan temizlenir. GitHub bulutundaki şifreli yedekler silinmez; istediğin zaman Ayarlar → Buluttan Geri Yükle ile alabilirsin.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmClearOpen = false
+                        onClearAll()
+                    }) {
+                        Text("Temizle", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClearOpen = false }) { Text("Vazgeç") }
+                }
+            )
         }
     }
 }
@@ -553,13 +639,16 @@ private fun SettingsTab(
     onWarnCard: (Boolean) -> Unit,
     onWarnOtp: (Boolean) -> Unit,
     onWarnSystem: (Boolean) -> Unit,
-    onSaveVault: (Boolean, String, String, String, Boolean, String, String) -> Unit,
+    onSaveVault: (Boolean, Boolean, String, String, String, Boolean, String, String) -> Unit,
     onSyncVaultNow: () -> Unit,
+    onRestoreVault: () -> Unit,
+    onOpenVaultHistory: () -> Unit,
     onClearVault: () -> Unit,
     onClearLogs: () -> Unit
 ) {
     val cfg = state.vaultConfig
     var vaultEnabled by remember(cfg.enabled) { mutableStateOf(cfg.enabled) }
+    var vaultAutoSync by remember(cfg.autoSyncOnCopy) { mutableStateOf(cfg.autoSyncOnCopy) }
     var vaultRepo by remember(cfg.repo) { mutableStateOf(cfg.repo) }
     var vaultBranch by remember(cfg.branch) { mutableStateOf(cfg.branch) }
     var vaultPath by remember(cfg.path) { mutableStateOf(cfg.path) }
@@ -596,11 +685,12 @@ private fun SettingsTab(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Sıfır-bilgi (PBKDF2 + AES-256-GCM): veriler cihazdan şifreli çıkar. Public repo otomatik engellenir. Parolanı unutursan yedek kurtarılamaz.",
+                    "Sıfır-bilgi (PBKDF2 + AES-256-GCM): veriler cihazdan şifreli çıkar. Uygulamada silmek buluttakini silmez; bulut güvenli arşiv olarak kalır.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 ToggleRow("Private Vault senkronu aktif", vaultEnabled, { vaultEnabled = it })
+                ToggleRow("Kopyala / Kes sonrası otomatik eşitle (3 sn)", vaultAutoSync, { vaultAutoSync = it })
                 OutlinedTextField(
                     value = vaultRepo,
                     onValueChange = { vaultRepo = it },
@@ -650,8 +740,9 @@ private fun SettingsTab(
                     vaultSyncSensitive,
                     { vaultSyncSensitive = it }
                 )
+                val stampText = formatSyncTime(cfg.lastSyncMillis)
                 Text(
-                    "Durum: ${cfg.lastSyncStatus}",
+                    "Durum: ${cfg.lastSyncStatus}${if (stampText.isNotEmpty()) " ($stampText)" else ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -660,6 +751,7 @@ private fun SettingsTab(
                         onClick = {
                             onSaveVault(
                                 vaultEnabled,
+                                vaultAutoSync,
                                 vaultRepo,
                                 vaultBranch,
                                 vaultPath,
@@ -679,6 +771,18 @@ private fun SettingsTab(
                     ) {
                         Text(if (state.vaultSyncing) "Eşitleniyor..." else "Şimdi Eşitle")
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onRestoreVault,
+                        enabled = cfg.isReady && !state.vaultSyncing,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Buluttan Geri Yükle") }
+                    OutlinedButton(
+                        onClick = onOpenVaultHistory,
+                        enabled = cfg.isReady && !state.vaultSyncing,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Yedek Geçmişi") }
                 }
                 if (cfg.hasToken || cfg.hasPassphrase || cfg.repo.isNotBlank()) {
                     TextButton(onClick = {

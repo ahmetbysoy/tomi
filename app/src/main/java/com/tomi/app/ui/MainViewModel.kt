@@ -12,6 +12,8 @@ import com.tomi.app.core.util.ClipboardWriter
 import com.tomi.app.data.local.CaptureOutcome
 import com.tomi.app.data.sync.SyncResult
 import com.tomi.app.data.sync.VaultConfig
+import com.tomi.app.data.sync.VaultHistoryResult
+import com.tomi.app.data.sync.VaultSnapshotCommit
 import com.tomi.app.domain.model.CaptureSource
 import com.tomi.app.domain.model.ClipItem
 import com.tomi.app.domain.model.ClipKind
@@ -92,6 +94,13 @@ private data class DialogState(
     val editingItem: ClipItem? = null
 )
 
+private data class HistoryDialogState(
+    val open: Boolean = false,
+    val loading: Boolean = false,
+    val commits: List<VaultSnapshotCommit> = emptyList(),
+    val error: String? = null
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as TomiApplication
@@ -99,13 +108,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = app.repository
     private val vaultStore = app.vaultConfigStore
     private val vaultSync = app.vaultSyncEngine
+    private val autoSync = app.autoSyncScheduler
     private val json = Json { prettyPrint = false }
 
     private val settingsFlow = MutableStateFlow(readSettings())
     private val filterFlow = MutableStateFlow(FilterState())
     private val dialogFlow = MutableStateFlow(DialogState())
-    private val vaultFlow = MutableStateFlow(vaultStore.read())
-    private val vaultSyncingFlow = MutableStateFlow(false)
+    private val historyFlow = MutableStateFlow(HistoryDialogState())
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -117,10 +126,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combine(PendingCapture.items, CaptureLog.lines, dialogFlow) { pending, logs, dialog ->
             Triple(pending, logs, dialog)
         },
-        combine(vaultFlow, vaultSyncingFlow) { vaultCfg, syncing ->
-            vaultCfg to syncing
+        combine(app.vaultConfigFlow, autoSync.syncing, historyFlow) { vaultCfg, syncing, history ->
+            Triple(vaultCfg, syncing, history)
         }
-    ) { (clips, settings, filter), (pending, logs, dialog), (vaultCfg, syncing) ->
+    ) { (clips, settings, filter), (pending, logs, dialog), (vaultCfg, syncing, history) ->
         val filtered = clips.filter {
             SearchMatcher.matches(it, filter.query, filter.selectedKind, filter.pinnedOnly)
         }
@@ -149,7 +158,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             previewItem = dialog.previewItem,
             editingItem = dialog.editingItem,
             vaultConfig = vaultCfg,
-            vaultSyncing = syncing
+            vaultSyncing = syncing,
+            historyDialogOpen = history.open,
+            historyLoading = history.loading,
+            historyCommits = history.commits,
+            historyError = history.error
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TomiUiState())
 
@@ -164,8 +177,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             when (val outcome = repo.submit(snap.text, source, snap.timestampMillis, snap.sensitive)) {
                 is CaptureOutcome.Held -> PendingCapture.enqueue(outcome.text, outcome.kind, outcome.source)
-                is CaptureOutcome.Saved -> if (source == CaptureSource.MANUAL) _events.tryEmit("Kaydedildi.")
-                is CaptureOutcome.Duplicate -> if (source == CaptureSource.MANUAL) _events.tryEmit("Aynı metin zaten listede.")
+                is CaptureOutcome.Saved -> {
+                    app.notifyClipCaptured(sensitive = outcome.item.sensitive)
+                    if (source == CaptureSource.MANUAL) _events.tryEmit("Kaydedildi.")
+                }
+                is CaptureOutcome.Duplicate -> {
+                    app.notifyClipCaptured(sensitive = outcome.item.sensitive)
+                    if (source == CaptureSource.MANUAL) _events.tryEmit("Aynı metin zaten listede.")
+                }
                 CaptureOutcome.Empty -> if (source == CaptureSource.MANUAL) _events.tryEmit("Pano boş.")
             }
         }
@@ -249,6 +268,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         PendingCapture.remove(item.id)
         viewModelScope.launch {
             repo.saveApproved(item.text, item.source, sensitive = true)
+            app.notifyClipCaptured(sensitive = true)
             _events.tryEmit("Hassas kayıt onaylandı ve gizli işaretlendi.")
         }
     }
@@ -307,6 +327,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveVaultConfig(
         enabled: Boolean,
+        autoSyncOnCopy: Boolean,
         repo: String,
         branch: String,
         path: String,
@@ -349,6 +370,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             vaultStore.saveSettings(
                 enabled = enabled,
+                autoSyncOnCopy = autoSyncOnCopy,
                 repo = cleanRepo,
                 branch = cleanBranch,
                 path = cleanPath,
@@ -357,7 +379,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 newPassphrase = newPassphrase.ifEmpty { null }
             )
             if (!enabled) vaultStore.recordStatus("Kapalı")
-            vaultFlow.value = vaultStore.read()
+            app.refreshVaultConfig()
             _events.tryEmit("Kasa ayarları Keystore ile şifrelenip kaydedildi.")
         }.onFailure {
             _events.tryEmit("Kasa ayarları kaydedilemedi.")
@@ -365,46 +387,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncVaultNow() {
-        if (vaultSyncingFlow.value) return
+        if (autoSync.syncing.value) return
         val cfg = vaultStore.read()
         if (!cfg.isReady) {
             _events.tryEmit("Önce Kasa ayarlarını (repo, PAT, parola) kaydedin ve etkinleştirin.")
             return
         }
-        vaultSyncingFlow.value = true
         viewModelScope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) { vaultSync.sync(sinceCursor = null) }
-                val now = System.currentTimeMillis()
-                when (result) {
-                    is SyncResult.Ok -> {
-                        val msg = "Eşitlendi · ↑${result.pushed} ↓${result.pulled}"
-                        vaultStore.recordStatus(msg, syncedAtMillis = now)
-                        _events.tryEmit(msg)
-                    }
-                    is SyncResult.Offline -> {
-                        vaultStore.recordStatus("Çevrimdışı: ${result.reason}")
-                        _events.tryEmit(result.reason)
-                    }
-                    is SyncResult.Unauthorized -> {
-                        vaultStore.recordStatus("Yetki hatası: ${result.reason}")
-                        _events.tryEmit(result.reason)
-                    }
-                    is SyncResult.Failed -> {
-                        vaultStore.recordStatus("Hata: ${result.reason}")
-                        _events.tryEmit(result.reason)
-                    }
-                }
-            } finally {
-                vaultFlow.value = vaultStore.read()
-                vaultSyncingFlow.value = false
+            val result = withContext(Dispatchers.IO) {
+                autoSync.runManual { vaultSync.sync(sinceCursor = null) }
+            }
+            when (result) {
+                is SyncResult.Ok -> _events.tryEmit("Eşitlendi · ↑${result.pushed} ↓${result.pulled}")
+                is SyncResult.Offline -> _events.tryEmit(result.reason)
+                is SyncResult.Unauthorized -> _events.tryEmit(result.reason)
+                is SyncResult.Failed -> _events.tryEmit(result.reason)
             }
         }
     }
 
+    fun restoreVaultFromCloud(refSha: String? = null) {
+        if (autoSync.syncing.value) return
+        val cfg = vaultStore.read()
+        if (!cfg.isReady) {
+            _events.tryEmit("Önce Kasa ayarlarını kaydedin ve etkinleştirin.")
+            return
+        }
+        historyFlow.value = HistoryDialogState()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                autoSync.runManual { vaultSync.restoreFromCloud(refSha) }
+            }
+            when (result) {
+                is SyncResult.Ok -> {
+                    val label = if (refSha != null) "Yedekten (${refSha.take(7)})" else "Buluttan"
+                    _events.tryEmit("$label geri yüklendi: ${result.pulled} kayıt.")
+                }
+                is SyncResult.Offline -> _events.tryEmit(result.reason)
+                is SyncResult.Unauthorized -> _events.tryEmit(result.reason)
+                is SyncResult.Failed -> _events.tryEmit(result.reason)
+            }
+        }
+    }
+
+    fun openVaultHistory() {
+        val cfg = vaultStore.read()
+        if (!cfg.isReady) {
+            _events.tryEmit("Önce Kasa ayarlarını kaydedin ve etkinleştirin.")
+            return
+        }
+        historyFlow.value = HistoryDialogState(open = true, loading = true)
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { vaultSync.listHistory(limit = 10) }
+            historyFlow.value = when (res) {
+                is VaultHistoryResult.Ok -> HistoryDialogState(open = true, commits = res.commits)
+                is VaultHistoryResult.Unauthorized -> HistoryDialogState(open = true, error = res.reason)
+                is VaultHistoryResult.Offline -> HistoryDialogState(open = true, error = res.reason)
+                is VaultHistoryResult.Failed -> HistoryDialogState(open = true, error = res.reason)
+            }
+        }
+    }
+
+    fun closeVaultHistory() {
+        historyFlow.value = HistoryDialogState()
+    }
+
     fun clearVaultSecrets() {
         vaultStore.clearAll()
-        vaultFlow.value = vaultStore.read()
+        app.refreshVaultConfig()
         _events.tryEmit("Kasa ayarları ve şifreli anahtarlar cihazdan silindi.")
     }
 
@@ -458,6 +508,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             warnPassword = prefs.warnPassword,
             warnCard = prefs.warnCard,
             warnOtp = prefs.warnOtp,
+            warnSystem = prefs.warnSystem
+        )
+    }
+}
+    warnOtp = prefs.warnOtp,
             warnSystem = prefs.warnSystem
         )
     }

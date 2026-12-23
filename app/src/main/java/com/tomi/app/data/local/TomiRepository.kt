@@ -235,4 +235,33 @@ class TomiRepository(
             dao.upsertAll(updates)
         }
     }
+
+    /**
+     * Explicit cloud restore: restores every live item from the cloud snapshot back to this phone,
+     * overriding local tombstones/deletions (keeps highest timestamp/useCount when already live).
+     */
+    suspend fun restoreFromSync(incomingLive: List<ClipItem>) = writeMutex.withLock {
+        val liveOnly = incomingLive.filter { !it.deleted }
+        if (liveOnly.isEmpty()) return@withLock
+        val now = System.currentTimeMillis()
+        val existingById = dao.getAllIncludingDeleted().associate { it.id to it.toDomain() }
+        val updates = ArrayList<ClipEntity>(liveOnly.size)
+        for (remote in liveOnly) {
+            val local = existingById[remote.id]
+            val restored = when {
+                local == null -> remote
+                local.deleted -> remote.copy(
+                    deleted = false,
+                    updatedAtMillis = MutationRules.bumpedStamp(now, maxOf(local.updatedAtMillis, remote.updatedAtMillis))
+                )
+                else -> MutationRules.pickNewer(local, remote).copy(deleted = false)
+            }
+            if (local == null || restored != local) {
+                updates.add(ClipEntity.fromDomain(restored))
+            }
+        }
+        if (updates.isNotEmpty()) {
+            dao.upsertAll(updates)
+        }
+    }
 }

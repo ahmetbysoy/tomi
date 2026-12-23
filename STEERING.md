@@ -33,7 +33,9 @@ Her görevde: **Ne?** → **Neden?** → **Nasıl?** → **Ne için?** → Onay 
 - `[CI-04]` Release imzalama: PKCS12 RSA-4096 keystore repodan tamamen dışarıda tutulur; `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` Actions Secrets üzerinden `$RUNNER_TEMP` içine çözülüp `if: always()` ile silinir. Fork/PR build'leri imza yoksa sorunsuz debug derler.
 - `[SYNC-01]` **GitHub Private Vault (v0.2.0):** Pano verisi şifreli olsa bile **asla** public repoya veya Secret Gist'e yazılmaz. `GitHubVaultSyncEngine` her senkrondan önce `GET /repos/{owner}/{repo}` ile `private == true` şartını zorlar; `false` ise sert engeller.
 - `[SYNC-02]` Sıfır-bilgi zarf: `VaultCrypto` (`PBKDF2WithHmacSHA256`, `120_000` iter, `16B` salt, `AES-256-GCM`, `12B` IV, `128-bit` tag, AAD=`tomi-vault-v1`). Ham parola & Fine-grained PAT cihazda Android Keystore ile şifrelenir (`VaultConfigStore`), APK/BuildConfig/Actions Secret içine gömülmez.
-- `[SYNC-03]` Yanlış parola veya bozuk MAC durumunda **fail-closed**: uzak kasa üzerine asla yazılmaz. HTTP `409`/`422` SHA çakışmaları `3` kez yeniden denenip `MutationRules.pickNewer` (tombstone eşitlikte kazanır) ile birleştirilir.
+- `[SYNC-03]` Yanlış parola veya bozuk MAC durumunda **fail-closed**: uzak kasa üzerine asla yazılmaz. HTTP `409`/`422` SHA çakışmaları `3` kez yeniden denenip arşiv birleştirme ile tamamlanır.
+- `[SYNC-04]` **Cloud Archive Kuralı (`v0.2.1`):** Uygulamada silmek (`delete` / `clearAll`) **buluttaki veriyi asla silmez** (`mergeForCloudArchive` yerel tombstone itmez; `selectPullForLocal` normal senkronda yerel silmeyi diriltmez). Geri getirmek için `Buluttan Geri Yükle` veya `Yedek Geçmişi` (commit SHA) salt-okunur kullanılır.
+- `[SYNC-05]` **Olay-Bazlı Otomatik Senkron (`v0.2.1`):** Arka plan polling/timer yok; her yeni kopyalama veya kesme (`Kes`/`Cut`/`Kesildi`) `AutoVaultSyncScheduler` ile `3 sn` debounce edilerek tek seferde buluta itilir.
 
 ## 4. Kırmızı Çizgiler
 

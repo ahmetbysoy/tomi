@@ -3,9 +3,9 @@ name: Compact Encrypted Vault History
 # Drop this file into `.github/workflows/compact-vault.yml` inside your
 # SEPARATE **PRIVATE** `tomi-vault` repository (never in a public repo!).
 #
-# Purpose: Git preserves old blobs in commit history. This weekly job rewrites
-# history down to a single orphan commit holding only the latest encrypted
-# `vault/state.enc` snapshot so the repository stays tiny (~1 min/month used).
+# Purpose: Keeps the repo compact by squashing Git history to a single orphan
+# commit weekly while preserving the last 4 weekly encrypted backups under
+# `vault/backups/YYYY-WW.enc` (~1 min/month used).
 
 on:
   schedule:
@@ -34,9 +34,14 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Squash history into a single orphan commit
+      - name: Archive weekly encrypted snapshot (keep last 4) & squash history
         run: |
           set -euo pipefail
+          if [ -f "vault/state.enc" ]; then
+            mkdir -p vault/backups
+            cp vault/state.enc "vault/backups/$(date -u +%G-%V).enc"
+            ls -1 vault/backups/*.enc 2>/dev/null | sort -r | tail -n +5 | xargs -r rm -f
+          fi
           git config user.name "tomi-vault-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout --orphan compact-main
@@ -45,7 +50,7 @@ jobs:
             echo "Nothing to commit."
             exit 0
           fi
-          git commit -m "vault: weekly history compaction"
+          git commit -m "vault: weekly archive snapshot & history compaction"
           git branch -D main
           git branch -m main
           git push --force origin main

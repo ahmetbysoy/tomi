@@ -125,10 +125,12 @@ class TomiAccessibilityService : AccessibilityService() {
                         triesForStamp = SignalGate.MAX_TRIES_PER_STAMP
                         CaptureLog.add("Saved (${snapshot.text.length} chars)")
                         NotificationHelper.showSaved(this@TomiAccessibilityService)
+                        app.notifyClipCaptured(sensitive = outcome.item.sensitive)
                     }
                     is CaptureOutcome.Duplicate -> {
                         triesForStamp = SignalGate.MAX_TRIES_PER_STAMP
                         CaptureLog.add("Duplicate skipped/bumped")
+                        app.notifyClipCaptured(sensitive = outcome.item.sensitive)
                     }
                     is CaptureOutcome.Held -> {
                         val pending = PendingCapture.enqueue(outcome.text, outcome.kind, outcome.source)
@@ -200,8 +202,8 @@ class TomiAccessibilityService : AccessibilityService() {
             "com.miui.phrase",
             "com.miui.securitycenter"
         )
-        private val COPY_TERMS = listOf("kopyala", "kopya", "copy", "kopieren", "copiar", "copier")
-        private val TOAST_TERMS = listOf("kopyalandi", "panoya kopyalandi", "copied", "kopiert", "copiado")
+        private val COPY_TERMS = listOf("kopyala", "kopya", "copy", "kes", "cut", "kopieren", "copiar", "copier")
+        private val TOAST_TERMS = listOf("kopyalandi", "panoya kopyalandi", "kesildi", "copied", "kopiert", "copiado")
 
         fun isCopyLabel(raw: String): Boolean {
             val normalized = SensitiveDetector.normalizeForMatch(raw.trim())
@@ -240,6 +242,7 @@ class CaptureActionReceiver : BroadcastReceiver() {
                     try {
                         app.repository.saveApproved(pending.text, CaptureSource.NOTIFICATION_CONFIRM, sensitive = true)
                         NotificationHelper.showSaved(app)
+                        app.notifyClipCaptured(sensitive = true)
                     } finally {
                         result.finish()
                     }

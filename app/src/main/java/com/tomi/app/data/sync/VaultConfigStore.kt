@@ -5,6 +5,7 @@ import com.tomi.app.core.crypto.KeystoreCipher
 
 data class VaultConfig(
     val enabled: Boolean = false,
+    val autoSyncOnCopy: Boolean = true,
     val repo: String = "",
     val branch: String = DEFAULT_BRANCH,
     val path: String = DEFAULT_PATH,
@@ -37,6 +38,7 @@ class VaultConfigStore(
 
     fun read(): VaultConfig = VaultConfig(
         enabled = prefs.getBoolean(KEY_ENABLED, false),
+        autoSyncOnCopy = prefs.getBoolean(KEY_AUTO_SYNC, true),
         repo = prefs.getString(KEY_REPO, "").orEmpty(),
         branch = prefs.getString(KEY_BRANCH, VaultConfig.DEFAULT_BRANCH).orEmpty()
             .ifBlank { VaultConfig.DEFAULT_BRANCH },
@@ -58,6 +60,7 @@ class VaultConfigStore(
 
     fun saveSettings(
         enabled: Boolean,
+        autoSyncOnCopy: Boolean,
         repo: String,
         branch: String,
         path: String,
@@ -67,6 +70,7 @@ class VaultConfigStore(
     ) {
         val editor = prefs.edit()
             .putBoolean(KEY_ENABLED, enabled)
+            .putBoolean(KEY_AUTO_SYNC, autoSyncOnCopy)
             .putString(KEY_REPO, repo.trim())
             .putString(KEY_BRANCH, branch.trim().ifBlank { VaultConfig.DEFAULT_BRANCH })
             .putString(KEY_PATH, path.trim().ifBlank { VaultConfig.DEFAULT_PATH })
@@ -94,6 +98,7 @@ class VaultConfigStore(
 
     companion object {
         private const val KEY_ENABLED = "vault_enabled"
+        private const val KEY_AUTO_SYNC = "vault_auto_sync_on_copy"
         private const val KEY_REPO = "vault_repo"
         private const val KEY_BRANCH = "vault_branch"
         private const val KEY_PATH = "vault_path"

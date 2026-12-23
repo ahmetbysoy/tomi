@@ -180,6 +180,62 @@ object VaultCrypto {
         )
     }
 
+    /**
+     * Cloud-archive safe merge (app NEVER deletes from the cloud):
+     * - Remote live items are ALWAYS preserved even if deleted locally.
+     * - Local live items are added or update remote items when newer / higher useCount.
+     * - Local tombstones never overwrite or erase cloud entries.
+     */
+    fun mergeForCloudArchive(local: List<ClipItem>, remote: List<ClipItem>): List<ClipItem> {
+        val map = LinkedHashMap<String, ClipItem>(remote.size + local.size)
+        for (r in remote) {
+            if (!r.deleted) {
+                map[r.id] = r
+            }
+        }
+        for (l in local) {
+            if (l.deleted) continue
+            val existing = map[l.id]
+            map[l.id] = if (existing == null) l else pickNewerLive(existing, l)
+        }
+        return map.values.sortedWith(
+            compareByDescending<ClipItem> { it.pinned }.thenByDescending { it.updatedAtMillis }
+        )
+    }
+
+    /**
+     * Items to pull onto THIS phone during normal sync:
+     * - Adds remote live items the phone has never seen.
+     * - Updates local live items when remote is newer.
+     * - Never resurrects items the user explicitly deleted locally (local tombstones stay hidden until Restore).
+     */
+    fun selectPullForLocal(localAll: List<ClipItem>, remoteLive: List<ClipItem>): List<ClipItem> {
+        val localById = localAll.associateBy { it.id }
+        val result = ArrayList<ClipItem>()
+        for (r in remoteLive) {
+            if (r.deleted) continue
+            val local = localById[r.id]
+            when {
+                local == null -> result.add(r)
+                local.deleted -> Unit // Keep local deletion hidden on this phone; cloud stays safe.
+                else -> {
+                    val winner = pickNewerLive(local, r)
+                    if (winner != local) result.add(winner)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun pickNewerLive(a: ClipItem, b: ClipItem): ClipItem = when {
+        b.updatedAtMillis > a.updatedAtMillis -> b
+        b.updatedAtMillis < a.updatedAtMillis -> a
+        b.useCount > a.useCount -> b
+        a.useCount > b.useCount -> a
+        b.pinned != a.pinned -> if (b.pinned) b else a
+        else -> a
+    }
+
     /** Drops tombstones older than retention window so vault JSON stays compact. */
     fun pruneOldTombstones(
         items: List<ClipItem>,
