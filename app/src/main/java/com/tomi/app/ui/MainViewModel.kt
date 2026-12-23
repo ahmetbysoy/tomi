@@ -66,7 +66,11 @@ data class TomiUiState(
     val previewItem: ClipItem? = null,
     val editingItem: ClipItem? = null,
     val vaultConfig: VaultConfig = VaultConfig(),
-    val vaultSyncing: Boolean = false
+    val vaultSyncing: Boolean = false,
+    val historyDialogOpen: Boolean = false,
+    val historyLoading: Boolean = false,
+    val historyCommits: List<VaultSnapshotCommit> = emptyList(),
+    val historyError: String? = null
 )
 
 private data class SettingsSnapshot(
@@ -508,11 +512,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             warnPassword = prefs.warnPassword,
             warnCard = prefs.warnCard,
             warnOtp = prefs.warnOtp,
-            warnSystem = prefs.warnSystem
-        )
-    }
-}
-    warnOtp = prefs.warnOtp,
             warnSystem = prefs.warnSystem
         )
     }
